@@ -33,14 +33,26 @@ export function HqProvider({ children }: { children: ReactNode }) {
     const [users, setUsers] = useState<HqUser[]>(HQ_USERS);
     const [messages, setMessages] = useState<HqMessage[]>([]);
 
-    // Derivados exactos de tu código original
+    // Detectar si la URL trae ?user=lunwi o ?user=mimi
+    const activeUserId = useMemo(() => {
+        if (typeof window !== "undefined") {
+            const params = new URLSearchParams(window.location.search);
+            const userParam = params.get("user");
+            if (userParam && (userParam.toLowerCase() === "lunwi" || userParam.toLowerCase() === "mimi")) {
+                return userParam.toLowerCase();
+            }
+        }
+        return LOCAL_USER_ID.toLowerCase();
+    }, []);
+
+    // Derivados dinámicos según la URL
     const localUser = useMemo(
-        () => users.find((u) => u.id.toLowerCase() === LOCAL_USER_ID.toLowerCase()) || users[0],
-        [users]
+        () => users.find((u) => u.id.toLowerCase() === activeUserId) || users[0],
+        [users, activeUserId]
     );
     const partnerUser = useMemo(
-        () => users.find((u) => u.id.toLowerCase() !== LOCAL_USER_ID.toLowerCase()) || users[1],
-        [users]
+        () => users.find((u) => u.id.toLowerCase() !== activeUserId) || users[1],
+        [users, activeUserId]
     );
 
     // Cargar mensajes y reacciones desde Supabase
@@ -109,7 +121,7 @@ export function HqProvider({ children }: { children: ReactNode }) {
         };
     }, [fetchMessages]);
 
-    // Enviar mensaje
+    // Enviar mensaje como el usuario activo
     const sendMessage = useCallback(async (text: string) => {
         const now = new Date();
         const timeString = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
@@ -118,14 +130,14 @@ export function HqProvider({ children }: { children: ReactNode }) {
         const { error } = await supabase.from("messages").insert([
             {
                 id: newMessageId,
-                author_id: LOCAL_USER_ID.toLowerCase(),
+                author_id: activeUserId,
                 text,
                 time: timeString,
             },
         ]);
 
         if (error) console.error("Error enviando mensaje a Supabase:", error);
-    }, []);
+    }, [activeUserId]);
 
     // Borrar mensaje
     const deleteMessage = useCallback(async (messageId: string) => {
@@ -133,16 +145,14 @@ export function HqProvider({ children }: { children: ReactNode }) {
         if (error) console.error("Error eliminando mensaje:", error);
     }, []);
 
-    // Toggle de reacción
+    // Toggle de reacción como el usuario activo
     const toggleReaction = useCallback(async (messageId: string, emoji: string) => {
-        const currentUserId = LOCAL_USER_ID.toLowerCase();
-
         const { data: existing } = await supabase
             .from("reactions")
             .select("*")
             .eq("message_id", messageId)
             .eq("emoji", emoji)
-            .eq("user_id", currentUserId)
+            .eq("user_id", activeUserId)
             .maybeSingle();
 
         if (existing) {
@@ -152,11 +162,11 @@ export function HqProvider({ children }: { children: ReactNode }) {
                 {
                     message_id: messageId,
                     emoji,
-                    user_id: currentUserId,
+                    user_id: activeUserId,
                 },
             ]);
         }
-    }, []);
+    }, [activeUserId]);
 
     // Actualizar usuario
     const updateUser = useCallback(async (id: string, data: Partial<HqUser>) => {
