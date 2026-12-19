@@ -123,9 +123,13 @@ const ChatView = () => {
         try {
             if (file) {
                 const fileUrl = await uploadMedia(file, file.name);
-                content = file.type.startsWith("image/")
-                    ? `[IMAGE]:${fileUrl}`
-                    : `[FILE]:${file.name}|${fileUrl}`;
+                if (file.type.startsWith("image/")) {
+                    content = `[IMAGE]:${fileUrl}`;
+                } else if (file.type.startsWith("video/")) {
+                    content = `[VIDEO]:${fileUrl}`;
+                } else {
+                    content = `[FILE]:${file.name}|${fileUrl}`;
+                }
             } else if (audioBlob) {
                 const audioUrl = await uploadMedia(audioBlob, "nota_voz.webm");
                 content = `[AUDIO]:${audioUrl}`;

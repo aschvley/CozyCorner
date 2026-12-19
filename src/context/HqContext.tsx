@@ -91,6 +91,8 @@ export function HqProvider({ children }: { children: ReactNode }) {
         () => users.find((u) => u.id.toLowerCase() !== activeUserId) || users[1],
         [users, activeUserId]
     );
+    const partnerIdRef = useRef(partnerUser.id);
+    partnerIdRef.current = partnerUser.id;
 
     const fetchUsers = useCallback(async () => {
         const { data, error } = await supabase.from("users").select("*");
@@ -179,7 +181,7 @@ export function HqProvider({ children }: { children: ReactNode }) {
                 void fetchUsers();
             })
             .on("broadcast", { event: "user_status" }, (payload) => {
-                if (payload.payload.userId === partnerUser.id) {
+                if (payload.payload.userId === partnerIdRef.current) {
                     setPartnerStatus(payload.payload.status);
                 }
             })
@@ -203,7 +205,7 @@ export function HqProvider({ children }: { children: ReactNode }) {
             channelRef.current = null;
             void supabase.removeChannel(channel);
         };
-    }, [activeUserId, fetchMessages, fetchUsers, partnerUser.id]);
+    }, [activeUserId, fetchMessages, fetchUsers]);
 
     const sendUserStatus = useCallback(
         (status: UserActionStatus) => {

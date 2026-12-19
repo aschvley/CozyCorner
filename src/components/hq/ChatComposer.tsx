@@ -183,6 +183,7 @@ const ChatComposer = ({ onSend, onStartCall }: ChatComposerProps) => {
                         onClick={() => {
                             setSelectedFile(null);
                             setAudioBlob(null);
+                            if (fileInputRef.current) fileInputRef.current.value = "";
                             sendUserStatus(null);
                         }}
                         className="ml-auto rounded-lg p-1 hover:bg-black/5"

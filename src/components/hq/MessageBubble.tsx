@@ -20,6 +20,17 @@ const RenderMessageContent = ({ text }: { text: string }) => {
         );
     }
 
+    if (text.startsWith("[VIDEO]:")) {
+        const url = text.replace("[VIDEO]:", "");
+        return (
+            <video
+                controls
+                src={url}
+                className="max-h-60 rounded-xl shadow-sm"
+            />
+        );
+    }
+
     if (text.startsWith("[AUDIO]:")) {
         const url = text.replace("[AUDIO]:", "");
         return (
