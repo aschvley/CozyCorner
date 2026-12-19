@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Mic, MicOff, PhoneOff, Video, VideoOff } from "lucide-react";
+import { toast } from "sonner";
 import { useHq } from "@/context/HqContext";
 import { useAutoScroll } from "@/hooks/useAutoScroll";
 import { AVATAR_BG } from "./avatarStyles";
@@ -110,7 +111,7 @@ const CallOverlay = ({ onClose }: { onClose: () => void }) => {
 };
 
 const ChatView = () => {
-    const { messages, sendMessage, partnerUser, partnerStatus } = useHq();
+    const { messages, sendMessage, uploadMedia, partnerUser, partnerStatus } = useHq();
     const [isCallActive, setIsCallActive] = useState(false);
 
     const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : undefined;
@@ -119,16 +120,23 @@ const ChatView = () => {
     const handleSendPayload = async (text: string, file?: File, audioBlob?: Blob) => {
         let content = text;
 
-        if (file) {
-            const fileUrl = URL.createObjectURL(file);
-            content = file.type.startsWith("image/")
-                ? `[IMAGE]:${fileUrl}`
-                : `[FILE]:${file.name}|${fileUrl}`;
-        } else if (audioBlob) {
-            const audioUrl = URL.createObjectURL(audioBlob);
-            content = `[AUDIO]:${audioUrl}`;
+        try {
+            if (file) {
+                const fileUrl = await uploadMedia(file, file.name);
+                content = file.type.startsWith("image/")
+                    ? `[IMAGE]:${fileUrl}`
+                    : `[FILE]:${file.name}|${fileUrl}`;
+            } else if (audioBlob) {
+                const audioUrl = await uploadMedia(audioBlob, "nota_voz.webm");
+                content = `[AUDIO]:${audioUrl}`;
+            }
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : "Error desconocido";
+            toast.error(`No se pudo subir el archivo a Supabase Storage (${msg}). Crea el bucket público "hq-media".`);
+            return;
         }
 
+        if (!content) return;
         await sendMessage(content);
     };
 

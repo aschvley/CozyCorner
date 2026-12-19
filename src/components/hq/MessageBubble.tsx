@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { LOCAL_USER_ID, type HqMessage } from "@/data/hqMockData";
+import type { HqMessage } from "@/data/hqMockData";
 import { useHq } from "@/context/HqContext";
 import { AVATAR_BG } from "./avatarStyles";
 import MessageActions from "./MessageActions";
@@ -48,12 +48,12 @@ const RenderMessageContent = ({ text }: { text: string }) => {
 };
 
 const MessageBubble = ({ message }: { message: HqMessage }) => {
-    const { users, toggleReaction, deleteMessage } = useHq();
+    const { users, localUser, toggleReaction, deleteMessage } = useHq();
     const [isPickerOpen, setIsPickerOpen] = useState(false);
     const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
 
     const author = users.find((u) => u.id === message.authorId);
-    const mine = message.authorId === LOCAL_USER_ID;
+    const mine = message.authorId === localUser.id;
 
     if (!author) return null;
 
@@ -101,7 +101,7 @@ const MessageBubble = ({ message }: { message: HqMessage }) => {
 
                 <MessageReactions
                     reactions={message.reactions}
-                    localUserId={LOCAL_USER_ID}
+                    localUserId={localUser.id}
                     onToggle={toggleEmoji}
                     alignEnd={mine}
                 />

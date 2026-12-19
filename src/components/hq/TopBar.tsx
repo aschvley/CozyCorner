@@ -2,13 +2,7 @@ import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import type { HqUser } from "@/data/hqMockData";
 import { useHq } from "@/context/HqContext";
-
-const AVATAR_BG: Record<HqUser["color"], string> = {
-    lavender: "bg-gradient-to-br from-hq-lavender-strong to-hq-lavender",
-    blush: "bg-gradient-to-br from-hq-blush-strong to-hq-blush",
-    mint: "bg-gradient-to-br from-hq-mint-strong to-hq-mint",
-    sky: "bg-gradient-to-br from-hq-sky-strong to-hq-sky",
-};
+import { AVATAR_BG } from "./avatarStyles";
 
 /** Devuelve {time, hour, isDay} para una zona horaria concreta en `date`. */
 function zoneInfo(date: Date, timeZone: string) {

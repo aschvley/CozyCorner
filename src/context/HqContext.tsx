@@ -4,18 +4,50 @@ import {
     useContext,
     useEffect,
     useMemo,
+    useRef,
     useState,
     type ReactNode,
 } from "react";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
     HQ_USERS,
     LOCAL_USER_ID,
     type HqMessage,
     type HqUser,
+    type HqUserStatus,
 } from "@/data/hqMockData";
+import { formatMessageTime } from "@/lib/formatTime";
 import { supabase } from "@/lib/supabase";
 
 export type UserActionStatus = "typing" | "recording" | "uploading" | null;
+
+const MEDIA_BUCKET = "hq-media";
+
+interface DbUserRow {
+    id: string;
+    name: string;
+    initial: string;
+    color: string;
+    status: string;
+    timezone: string;
+    city: string;
+}
+
+const VALID_COLORS = new Set<HqUser["color"]>(["lavender", "blush", "mint", "sky"]);
+
+function mapDbUser(row: DbUserRow): HqUser {
+    return {
+        id: row.id,
+        name: row.name,
+        initial: row.initial,
+        color: VALID_COLORS.has(row.color as HqUser["color"])
+            ? (row.color as HqUser["color"])
+            : "lavender",
+        status: row.status === "sleeping" ? "sleeping" : "online",
+        timeZone: row.timezone,
+        city: row.city,
+    };
+}
 
 interface HqContextType {
     users: HqUser[];
@@ -26,6 +58,7 @@ interface HqContextType {
     sendUserStatus: (status: UserActionStatus) => void;
     updateUser: (id: string, data: Partial<HqUser>) => Promise<void>;
     sendMessage: (text: string) => Promise<void>;
+    uploadMedia: (file: File | Blob, fileName?: string) => Promise<string>;
     deleteMessage: (messageId: string) => Promise<void>;
     toggleReaction: (messageId: string, emoji: string) => Promise<void>;
     fetchMessages: () => Promise<void>;
@@ -37,6 +70,7 @@ export function HqProvider({ children }: { children: ReactNode }) {
     const [users, setUsers] = useState<HqUser[]>(HQ_USERS);
     const [messages, setMessages] = useState<HqMessage[]>([]);
     const [partnerStatus, setPartnerStatus] = useState<UserActionStatus>(null);
+    const channelRef = useRef<RealtimeChannel | null>(null);
 
     const activeUserId = useMemo(() => {
         if (typeof window !== "undefined") {
@@ -57,6 +91,32 @@ export function HqProvider({ children }: { children: ReactNode }) {
         () => users.find((u) => u.id.toLowerCase() !== activeUserId) || users[1],
         [users, activeUserId]
     );
+
+    const fetchUsers = useCallback(async () => {
+        const { data, error } = await supabase.from("users").select("*");
+        if (error) {
+            console.error("Error al cargar usuarios:", error);
+            return;
+        }
+
+        if (!data || data.length === 0) {
+            // Seed inicial si la tabla users aún está vacía
+            const seedRows = HQ_USERS.map((u) => ({
+                id: u.id,
+                name: u.name,
+                initial: u.initial,
+                color: u.color,
+                status: u.status,
+                timezone: u.timeZone,
+                city: u.city,
+            }));
+            const { error: seedError } = await supabase.from("users").upsert(seedRows);
+            if (seedError) console.error("Error inicializando usuarios:", seedError);
+            return;
+        }
+
+        setUsers((data as DbUserRow[]).map(mapDbUser));
+    }, []);
 
     const fetchMessages = useCallback(async () => {
         const { data: rawMessages, error: msgError } = await supabase
@@ -95,33 +155,60 @@ export function HqProvider({ children }: { children: ReactNode }) {
         setMessages(formattedMessages);
     }, []);
 
-    // Suscripción Realtime y Broadcast para Typing/Recording Status
+    // Suscripción Realtime (tablas + broadcast + presence)
     useEffect(() => {
-        fetchMessages();
+        void fetchUsers();
+        void fetchMessages();
 
         const channel = supabase.channel("public:hq_changes", {
-            config: { broadcast: { self: false } },
+            config: {
+                broadcast: { self: false },
+                presence: { key: activeUserId },
+            },
         });
+        channelRef.current = channel;
 
         channel
-            .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, () => fetchMessages())
-            .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, () => fetchMessages())
+            .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, () => {
+                void fetchMessages();
+            })
+            .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, () => {
+                void fetchMessages();
+            })
+            .on("postgres_changes", { event: "*", schema: "public", table: "users" }, () => {
+                void fetchUsers();
+            })
             .on("broadcast", { event: "user_status" }, (payload) => {
                 if (payload.payload.userId === partnerUser.id) {
                     setPartnerStatus(payload.payload.status);
                 }
             })
-            .subscribe();
+            .on("presence", { event: "sync" }, () => {
+                const state = channel.presenceState();
+                setUsers((prev) =>
+                    prev.map((u) => {
+                        const isPresent = Boolean(state[u.id.toLowerCase()]?.length);
+                        const nextStatus: HqUserStatus = isPresent ? "online" : "sleeping";
+                        return u.status === nextStatus ? u : { ...u, status: nextStatus };
+                    })
+                );
+            })
+            .subscribe(async (status) => {
+                if (status === "SUBSCRIBED") {
+                    await channel.track({ user_id: activeUserId });
+                }
+            });
 
         return () => {
-            supabase.removeChannel(channel);
+            channelRef.current = null;
+            void supabase.removeChannel(channel);
         };
-    }, [fetchMessages, partnerUser.id]);
+    }, [activeUserId, fetchMessages, fetchUsers, partnerUser.id]);
 
     const sendUserStatus = useCallback(
         (status: UserActionStatus) => {
-            const channel = supabase.channel("public:hq_changes");
-            channel.send({
+            if (!channelRef.current) return;
+            void channelRef.current.send({
                 type: "broadcast",
                 event: "user_status",
                 payload: { userId: localUser.id, status },
@@ -130,17 +217,34 @@ export function HqProvider({ children }: { children: ReactNode }) {
         [localUser.id]
     );
 
+    const uploadMedia = useCallback(
+        async (file: File | Blob, fileName?: string): Promise<string> => {
+            const rawName = fileName || (file instanceof File ? file.name : "audio.webm");
+            const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_");
+            const path = `${activeUserId}/${Date.now()}_${safeName}`;
+
+            const { error: uploadError } = await supabase.storage
+                .from(MEDIA_BUCKET)
+                .upload(path, file, { upsert: false });
+
+            if (uploadError) {
+                throw new Error(uploadError.message);
+            }
+
+            const { data } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(path);
+            return data.publicUrl;
+        },
+        [activeUserId]
+    );
+
     const sendMessage = useCallback(
         async (text: string) => {
-            const now = new Date();
-            const timeString = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-
             const { error } = await supabase.from("messages").insert([
                 {
-                    id: `msg_${Date.now()}`,
+                    id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                     author_id: activeUserId,
                     text,
-                    time: timeString,
+                    time: formatMessageTime(new Date()),
                 },
             ]);
 
@@ -151,18 +255,24 @@ export function HqProvider({ children }: { children: ReactNode }) {
     );
 
     const deleteMessage = useCallback(async (messageId: string) => {
-        await supabase.from("messages").delete().eq("id", messageId);
+        const { error } = await supabase.from("messages").delete().eq("id", messageId);
+        if (error) console.error("Error borrando mensaje:", error);
     }, []);
 
     const toggleReaction = useCallback(
         async (messageId: string, emoji: string) => {
-            const { data: existing } = await supabase
+            const { data: existing, error: selectError } = await supabase
                 .from("reactions")
                 .select("*")
                 .eq("message_id", messageId)
                 .eq("emoji", emoji)
                 .eq("user_id", activeUserId)
                 .maybeSingle();
+
+            if (selectError) {
+                console.error("Error consultando reacción:", selectError);
+                return;
+            }
 
             if (existing) {
                 await supabase.from("reactions").delete().eq("id", existing.id);
@@ -177,6 +287,19 @@ export function HqProvider({ children }: { children: ReactNode }) {
 
     const updateUser = useCallback(async (id: string, data: Partial<HqUser>) => {
         setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...data } : u)));
+
+        const dbPatch: Record<string, string> = {};
+        if (data.name !== undefined) dbPatch.name = data.name;
+        if (data.initial !== undefined) dbPatch.initial = data.initial;
+        if (data.color !== undefined) dbPatch.color = data.color;
+        if (data.status !== undefined) dbPatch.status = data.status;
+        if (data.timeZone !== undefined) dbPatch.timezone = data.timeZone;
+        if (data.city !== undefined) dbPatch.city = data.city;
+
+        if (Object.keys(dbPatch).length > 0) {
+            const { error } = await supabase.from("users").update(dbPatch).eq("id", id);
+            if (error) console.error("Error actualizando usuario:", error);
+        }
     }, []);
 
     const value = useMemo(
@@ -189,6 +312,7 @@ export function HqProvider({ children }: { children: ReactNode }) {
             sendUserStatus,
             updateUser,
             sendMessage,
+            uploadMedia,
             deleteMessage,
             toggleReaction,
             fetchMessages,
@@ -202,6 +326,7 @@ export function HqProvider({ children }: { children: ReactNode }) {
             sendUserStatus,
             updateUser,
             sendMessage,
+            uploadMedia,
             deleteMessage,
             toggleReaction,
             fetchMessages,
